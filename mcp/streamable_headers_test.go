@@ -1730,6 +1730,68 @@ func TestValidateParamHeaders_NestedArguments(t *testing.T) {
 	}
 }
 
+// TestValidateParamHeaders_DuplicateArgumentsKey verifies that a body with a
+// repeated top-level "arguments" member is read the same way validation and
+// dispatch read it: only the last occurrence counts (see CallToolParamsRaw.
+// Arguments, a json.RawMessage). Before this test, validation merged the
+// repeated objects while dispatch kept only the last one, so a header could
+// match a value dispatch never saw.
+func TestValidateParamHeaders_DuplicateArgumentsKey(t *testing.T) {
+	tool := &Tool{
+		Name: "test",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"region": map[string]any{"type": "string", "x-mcp-header": "Region"},
+			},
+		},
+	}
+	header := http.Header{}
+	header.Set(paramHeaderPrefix+"Region", "us")
+
+	tests := []struct {
+		name    string
+		params  string
+		wantErr bool
+	}{
+		{
+			name:    "single arguments member matching header",
+			params:  `{"name":"test","arguments":{"region":"us"}}`,
+			wantErr: false,
+		},
+		{
+			name:    "repeated arguments member: last (empty) object wins, as at dispatch",
+			params:  `{"name":"test","arguments":{"region":"us"},"arguments":{}}`,
+			wantErr: true,
+		},
+		{
+			name:    "repeated arguments member: last object still carries the header's value",
+			params:  `{"name":"test","arguments":{},"arguments":{"region":"us"}}`,
+			wantErr: false,
+		},
+		{
+			name:    "repeated arguments member: last value is not an object",
+			params:  `{"name":"test","arguments":{"region":"us"},"arguments":"not-an-object"}`,
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msg := &jsonrpc.Request{
+				Method: "tools/call",
+				Params: json.RawMessage(tt.params),
+			}
+			err := validateParamHeaders(header, msg, tool)
+			if tt.wantErr && err == nil {
+				t.Errorf("validateParamHeaders() = nil, want error")
+			}
+			if !tt.wantErr && err != nil {
+				t.Errorf("validateParamHeaders() = %v, want nil", err)
+			}
+		})
+	}
+}
+
 // TestValidateParamHeaders_EmptyString verifies that an empty string
 // parameter, which the client mirrors as a present but empty header, is told
 // apart from a header that was not sent at all.

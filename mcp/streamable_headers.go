@@ -539,12 +539,19 @@ func validateParamHeaders(header http.Header, msg *jsonrpc.Request, tool *Tool) 
 		return nil
 	}
 
-	var raw struct {
-		Arguments map[string]json.RawMessage `json:"arguments"`
+	// Arguments is decoded as a RawMessage first, exactly as
+	// CallToolParamsRaw.Arguments is, so a repeated "arguments" member in the
+	// body resolves to the same (last) value here and at dispatch. A missing
+	// or non-object value leaves arguments nil; dispatch will reject that
+	// call on its own, so there's nothing here for a header to match.
+	var params struct {
+		Arguments json.RawMessage `json:"arguments"`
 	}
-	if err := internaljson.Unmarshal(msg.Params, &raw); err != nil {
+	if err := internaljson.Unmarshal(msg.Params, &params); err != nil {
 		return nil
 	}
+	var arguments map[string]json.RawMessage
+	_ = internaljson.Unmarshal(params.Arguments, &arguments)
 
 	for _, b := range paramHeaders {
 		fullHeader := paramHeaderPrefix + b.Header
@@ -554,7 +561,7 @@ func validateParamHeaders(header http.Header, msg *jsonrpc.Request, tool *Tool) 
 		if err != nil {
 			return err
 		}
-		argRaw, argExists := lookupArgument(raw.Arguments, b.Path)
+		argRaw, argExists := lookupArgument(arguments, b.Path)
 
 		if !argExists || string(argRaw) == "null" {
 			if headerPresent {
